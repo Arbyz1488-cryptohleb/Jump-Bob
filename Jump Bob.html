@@ -1,0 +1,924 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Jump Bob</title>
+    <script src="https://cdn.ably.com/lib/ably.min-1.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Exo+2:wght@400;800&display=swap');
+
+        /* ВАЖНО: Глобальный запрет на стандартные действия браузера (зум, скролл) */
+        * {
+            touch-action: none; 
+            -webkit-touch-callout: none;
+        }
+
+        body {
+            margin: 0; background: #050505; color: #fff;
+            font-family: 'Exo 2', sans-serif; overflow: hidden;
+            display: flex; justify-content: center; align-items: center; height: 100vh;
+            touch-action: none; user-select: none; -webkit-user-select: none;
+            -webkit-tap-highlight-color: transparent;
+            overscroll-behavior: none; /* Блокирует "резинку" на iOS */
+        }
+
+        /* --- UI СЛОИ --- */
+        #ui-layer {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.95); display: flex; flex-direction: column;
+            align-items: center; justify-content: center; z-index: 100;
+            transition: opacity 0.5s;
+        }
+        .hidden { display: none !important; }
+        
+        .card {
+            background: linear-gradient(145deg, #111, #1a1a1a);
+            border: 2px solid #333; padding: 25px; border-radius: 16px;
+            text-align: center; width: 90%; max-width: 400px;
+            box-shadow: 0 0 50px rgba(0, 243, 255, 0.1);
+        }
+        
+        h1 { font-size: 2rem; margin-bottom: 20px; color: #00f3ff; text-shadow: 0 0 15px #00f3ff; }
+        p { color: #aaa; margin-bottom: 20px; font-size: 0.9rem; }
+        input.code-inp { 
+            width: 70%; padding: 10px; margin: 10px 0; background: #000;
+            border: 1px solid #444; color: #fff; font-size: 1.2rem; text-align: center; border-radius: 8px;
+        }
+        button {
+            width: 100%; padding: 14px; margin: 8px 0; font-size: 1rem; font-weight: 800;
+            background: #00f3ff; border: none; border-radius: 8px; cursor: pointer;
+            color: #000; text-transform: uppercase;
+        }
+        button:active { transform: scale(0.98); }
+        button:disabled { background: #333; color: #777; cursor: not-allowed; }
+        
+        .btn-secondary { background: transparent; border: 1px solid #555; color: #aaa; }
+        
+        /* Лобби элементы */
+        .code-container {
+            display: flex; align-items: center; justify-content: center; gap: 10px;
+            background: #000; padding: 10px; border-radius: 8px; margin: 15px 0;
+            border: 1px dashed #ff0055;
+        }
+        #lobby-code-display { font-size: 2rem; font-weight: bold; color: #ff0055; letter-spacing: 2px; }
+        .btn-copy {
+            background: #222; color: #fff; border: 1px solid #444;
+            padding: 8px 12px; font-size: 0.8rem; width: auto; margin: 0;
+        }
+
+        #player-list { 
+            text-align: left; margin: 15px 0; background: #000; padding: 10px; border-radius: 8px;
+            min-height: 100px; 
+        }
+        .p-item { padding: 8px; border-bottom: 1px solid #333; font-size: 0.9rem; display: flex; align-items: center; gap: 10px; }
+        .p-dot { width: 12px; height: 12px; border-radius: 50%; box-shadow: 0 0 5px currentColor; }
+
+        /* --- МОБИЛЬНОЕ УПРАВЛЕНИЕ --- */
+        #mobile-controls {
+            position: absolute; bottom: 0; left: 0; width: 100%; height: 100%; 
+            display: none; 
+            pointer-events: none; 
+            z-index: 50;
+        }
+        
+        .control-group-left {
+            position: absolute; bottom: 30px; left: 30px;
+            display: flex; gap: 15px; pointer-events: auto;
+        }
+        .control-group-right {
+            position: absolute; bottom: 30px; right: 30px;
+            pointer-events: auto;
+        }
+
+        .touch-btn {
+            width: 70px; height: 70px; 
+            background: rgba(255, 255, 255, 0.08);
+            backdrop-filter: blur(4px);
+            border: 2px solid rgba(0, 243, 255, 0.3); 
+            border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 2rem; color: rgba(0, 243, 255, 0.8);
+            transition: all 0.1s;
+            box-shadow: 0 0 15px rgba(0,0,0,0.5);
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        .touch-btn:active, .touch-btn.active { 
+            background: rgba(0, 243, 255, 0.3); border-color: #00f3ff; 
+            color: #fff; transform: scale(0.90);
+            box-shadow: 0 0 25px rgba(0, 243, 255, 0.4);
+        }
+
+        .btn-jump {
+            width: 85px; height: 85px;
+            border-color: rgba(255, 0, 85, 0.4); color: rgba(255, 0, 85, 0.8);
+        }
+        .btn-jump:active, .btn-jump.active {
+            background: rgba(255, 0, 85, 0.3); border-color: #ff0055;
+            color: #fff; box-shadow: 0 0 25px rgba(255, 0, 85, 0.4);
+        }
+
+        /* --- HUD --- */
+        #hud { position: absolute; top: 15px; left: 15px; z-index: 40; font-weight: bold; font-size: 1.2rem; text-shadow: 1px 1px 2px #000; pointer-events: none; }
+
+        /* --- ЧАТ --- */
+        #chat-wrapper {
+            position: absolute; top: 50px; left: 15px; width: 300px; height: 200px;
+            z-index: 90; display: flex; flex-direction: column; 
+            pointer-events: none; /* Пропускаем клики, чтобы не мешало игре */
+            transition: 0.3s;
+        }
+        #chat-wrapper.active { pointer-events: auto; }
+        
+        #chat-history {
+            flex-grow: 1; overflow-y: auto; 
+            display: flex; flex-direction: column; justify-content: flex-end;
+            text-shadow: 1px 1px 1px #000;
+            scrollbar-width: none;
+        }
+        #chat-history::-webkit-scrollbar { display: none; }
+
+        .chat-msg {
+            background: rgba(0,0,0,0.4); padding: 4px 8px; margin-top: 4px;
+            border-radius: 4px; font-size: 0.9rem; width: fit-content;
+            animation: fadeIn 0.3s ease;
+        }
+        @keyframes fadeIn { from { opacity:0; transform:translateX(-10px); } to { opacity:1; transform:translateX(0); } }
+
+        #chat-input-row {
+            margin-top: 5px; display: flex; pointer-events: auto; opacity: 0.5; transition: 0.3s;
+        }
+        #chat-input-row:hover, #chat-input-row:focus-within { opacity: 1; }
+        
+        #chat-input {
+            background: rgba(0,0,0,0.7); border: 1px solid #444; color: #fff;
+            padding: 5px; flex-grow: 1; border-radius: 4px; outline: none;
+        }
+        #chat-send {
+            background: #00f3ff; color: #000; border: none; padding: 0 10px;
+            font-weight: bold; cursor: pointer; border-radius: 4px; margin-left: 5px;
+        }
+
+        @media (max-width: 900px) {
+            #chat-wrapper {
+                width: 220px; height: 120px; top: 45px; left: 10px;
+                transform-origin: top left; transform: scale(0.9); opacity: 0.7;
+            }
+            #chat-wrapper:focus-within { opacity: 1; transform: scale(1); }
+            .chat-msg { font-size: 0.75rem; padding: 2px 5px; }
+            h1 { font-size: 1.5rem; }
+            .card { width: 95%; padding: 15px; }
+        }
+
+        canvas { display: block; width: 100%; height: 100%; }
+    </style>
+</head>
+<body>
+
+    <div id="hud" class="hidden">
+        <span id="hud-level" style="color:#00f3ff">LVL 1</span> | 
+        <span id="hud-status" style="color:#fff">ОЖИДАНИЕ...</span>
+    </div>
+
+    <div id="chat-wrapper" class="hidden">
+        <div id="chat-history"></div>
+        <div id="chat-input-row">
+            <input type="text" id="chat-input" placeholder="Чат..." maxlength="50">
+            <button id="chat-send">></button>
+        </div>
+    </div>
+
+    <div id="ui-layer">
+        <div id="screen-main" class="card">
+            <h1>JUMP BOB</h1>
+            <p>Фишка: Батуты + Шипы + Лед!</p>
+            <p style="color:#777; font-size:0.8rem;">PC: [WASD] | Mobile: Touch</p>
+            <button onclick="setupLobby('create')">СОЗДАТЬ ИГРУ</button>
+            <button class="btn-secondary" onclick="setupLobby('join')">ВВЕСТИ КОД</button>
+        </div>
+
+        <div id="screen-join" class="card hidden">
+            <h2>ВХОД</h2>
+            <input type="text" class="code-inp" id="code-input" placeholder="КОД КОМНАТЫ" maxlength="6">
+            <button onclick="joinGame()">ВОЙТИ</button>
+            <button class="btn-secondary" onclick="showScreen('screen-main')">НАЗАД</button>
+        </div>
+
+        <div id="screen-lobby" class="card hidden">
+            <h2 style="margin:0; color:#aaa">КОМНАТА</h2>
+            <div class="code-container">
+                <span id="lobby-code-display">...</span>
+                <button class="btn-copy" onclick="copyCode()">КОПИРОВАТЬ</button>
+            </div>
+            <div id="player-list"></div>
+            <button id="btn-start" disabled onclick="hostStartGame()">ЖДЕМ ИГРОКОВ...</button>
+        </div>
+    </div>
+
+    <div id="mobile-controls">
+        <div class="control-group-left">
+            <div class="touch-btn" data-key="KeyA">◀</div>
+            <div class="touch-btn" data-key="KeyD">▶</div>
+        </div>
+        <div class="control-group-right">
+            <div class="touch-btn btn-jump" id="jump-btn" data-key="KeyW">▲</div>
+        </div>
+    </div>
+
+    <canvas id="canvas"></canvas>
+
+<script>
+// --- ИСПРАВЛЕНИЕ: БЛОКИРОВКА МЕНЮ, ЗУМА И ЖЕСТОВ ---
+// Блокируем контекстное меню (правую кнопку)
+window.addEventListener('contextmenu', (e) => e.preventDefault());
+
+// Блокируем скролл и зум на уровне документа
+document.addEventListener('touchmove', (e) => {
+    if (e.scale !== 1) e.preventDefault();
+}, { passive: false });
+
+// Блокируем двойной тап (зум) и щипок
+let lastTouchEnd = 0;
+document.addEventListener('touchend', (e) => {
+    let now = (new Date()).getTime();
+    if (now - lastTouchEnd <= 300) e.preventDefault();
+    lastTouchEnd = now;
+}, false);
+
+document.addEventListener('touchstart', (e) => {
+    if (e.touches.length > 1) e.preventDefault(); // Блокируем мультитач зум
+}, { passive: false });
+
+
+// --- КОНФИГ ---
+const ABLY_KEY = 'qyQosA.wRbMGQ:HHX-21So19JP7TuljAGapsLaYe1ON0jnXkgEQwXmq4E';
+const PLAYER_COLORS = ['#00f3ff', '#ff0055', '#39ff14', '#ffff00'];
+const PHYS = { 
+    gravity: 0.8, 
+    speed: 0.9, 
+    jump: 14, 
+    doubleJump: 11,
+    trampolineForce: 24, 
+    maxSpeed: 8, 
+    friction: 0.85, 
+    iceFriction: 0.98,
+    bounce: 18 
+};
+
+// --- ГЛОБАЛЬНЫЕ ---
+let canvas = document.getElementById('canvas');
+let ctx = canvas.getContext('2d');
+let ably, channel;
+let myId = 'p-' + Math.random().toString(36).substr(2, 6);
+let myName = "Игрок";
+let myRole = 'CLIENT';
+let isPlaying = false;
+let currentLevel = 1;
+
+let players = {}; 
+let levelData = { staticPlats: [], movingPlats: [], goal: {}, trams: [], spikes: [], icePlats: [], ghostPlats: [] };
+let particles = [];
+
+const keys = { KeyA: false, KeyD: false, KeyW: false, Space: false };
+let isChatting = false; 
+
+// --- UI HELPERS ---
+function showScreen(id) {
+    document.querySelectorAll('.card').forEach(c => c.classList.add('hidden'));
+    document.getElementById(id).classList.remove('hidden');
+}
+
+function copyCode() {
+    const code = document.getElementById('lobby-code-display').innerText;
+    navigator.clipboard.writeText(code).then(() => {
+        const btn = document.querySelector('.btn-copy');
+        btn.innerText = "OK!";
+        setTimeout(() => btn.innerText = "КОПИРОВАТЬ", 1000);
+    });
+}
+
+// Mobile check & Setup
+let isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints && navigator.maxTouchPoints > 2);
+
+if(isMobile) {
+    document.getElementById('mobile-controls').style.display = 'block';
+}
+
+// Controls
+document.querySelectorAll('.touch-btn').forEach(btn => {
+    btn.addEventListener('touchstart', (e) => { 
+        e.preventDefault(); 
+        keys[btn.dataset.key] = true; 
+        btn.classList.add('active'); 
+    }, { passive: false });
+    
+    btn.addEventListener('touchend', (e) => { 
+        e.preventDefault(); 
+        keys[btn.dataset.key] = false; 
+        btn.classList.remove('active'); 
+    }, { passive: false });
+    
+    btn.addEventListener('touchcancel', (e) => { 
+        e.preventDefault(); 
+        keys[btn.dataset.key] = false; 
+        btn.classList.remove('active'); 
+    });
+});
+
+window.onkeydown = e => { 
+    if(isChatting && e.code !== 'Escape' && e.code !== 'Enter') return; 
+    if(keys.hasOwnProperty(e.code)) keys[e.code] = true; 
+    
+    if(e.code === 'Enter' && isPlaying) {
+        if(isChatting) sendChatMessage();
+        else focusChat();
+    }
+};
+window.onkeyup = e => { if(keys.hasOwnProperty(e.code)) keys[e.code] = false; };
+
+// --- CHAT SYSTEM ---
+let chatInput = document.getElementById('chat-input');
+let chatSendBtn = document.getElementById('chat-send');
+
+function focusChat() {
+    isChatting = true;
+    chatInput.focus();
+}
+
+chatInput.addEventListener('focus', () => { isChatting = true; });
+chatInput.addEventListener('blur', () => { 
+    isChatting = false; 
+    keys.KeyA = false; keys.KeyD = false; keys.KeyW = false; 
+});
+chatSendBtn.addEventListener('click', sendChatMessage);
+
+function sendChatMessage() {
+    let text = chatInput.value.trim();
+    if(text.length > 0) {
+        channel.publish('chat', { 
+            name: myName, 
+            text: text, 
+            color: players[myId] ? players[myId].color : '#fff' 
+        });
+        chatInput.value = '';
+    }
+    chatInput.blur();
+}
+
+function onChatMsg(msg) {
+    let history = document.getElementById('chat-history');
+    let div = document.createElement('div');
+    div.className = 'chat-msg';
+    div.innerHTML = `<span style="color:${msg.data.color}; font-weight:bold">${msg.data.name}:</span> ${msg.data.text}`;
+    history.appendChild(div);
+    history.scrollTop = history.scrollHeight;
+    setTimeout(() => {
+        div.style.opacity = '0';
+        setTimeout(() => div.remove(), 500);
+    }, 10000);
+}
+
+
+// --- ABLY NETWORK ---
+async function initNetwork(code, role) {
+    myRole = role;
+    ably = new Ably.Realtime({ key: ABLY_KEY, clientId: myId });
+    channel = ably.channels.get('neon-v6-update-' + code);
+
+    channel.subscribe('start', onGameStart);
+    channel.subscribe('pos', onPosUpdate);
+    channel.subscribe('chat', onChatMsg); 
+    channel.presence.subscribe('enter', updateLobbyUI);
+    channel.presence.subscribe('leave', updateLobbyUI);
+    channel.presence.subscribe('present', updateLobbyUI);
+
+    await channel.presence.enter({ role: myRole });
+    updateLobbyUI();
+}
+
+async function setupLobby(mode) {
+    if(mode === 'create') {
+        let code = Math.random().toString(36).substr(2, 6).toUpperCase();
+        document.getElementById('lobby-code-display').innerText = code;
+        showScreen('screen-lobby');
+        await initNetwork(code, 'HOST');
+    } else {
+        showScreen('screen-join');
+    }
+}
+
+async function joinGame() {
+    let code = document.getElementById('code-input').value.toUpperCase().trim();
+    if(code.length < 4) return;
+    document.getElementById('lobby-code-display').innerText = code;
+    showScreen('screen-lobby');
+    await initNetwork(code, 'CLIENT');
+}
+
+function updateLobbyUI() {
+    channel.presence.get((err, members) => {
+        if(err) return;
+        members.sort((a,b) => a.timestamp - b.timestamp);
+        
+        let listHtml = '';
+        let currentIds = members.map(m => m.clientId);
+        Object.keys(players).forEach(pid => { if(!currentIds.includes(pid)) delete players[pid]; });
+
+        members.forEach((m, idx) => {
+            let color = PLAYER_COLORS[idx % 4];
+            let isMe = m.clientId === myId;
+            let roleName = (idx === 0) ? "ХОСТ" : `ИГРОК ${idx+1}`;
+            
+            if(isMe) myName = roleName; 
+
+            if(!players[m.clientId]) {
+                players[m.clientId] = { 
+                    id: m.clientId, x:0, y:0, w:30, h:46, 
+                    vx:0, vy:0, color: color, isLocal: isMe, finished: false,
+                    jumps: 0, jumpLocked: false 
+                };
+            } else {
+                players[m.clientId].color = color;
+            }
+            
+            listHtml += `
+            <div class="p-item">
+                <div class="p-dot" style="background:${color}"></div>
+                <div style="flex-grow:1">${roleName} ${isMe ? '(Вы)' : ''}</div>
+                <div style="color:#555">${m.data.role === 'HOST' ? '👑' : ''}</div>
+            </div>`;
+        });
+
+        document.getElementById('player-list').innerHTML = listHtml;
+        let btn = document.getElementById('btn-start');
+        if(myRole === 'HOST') {
+            btn.disabled = members.length < 1; 
+            btn.innerText = members.length < 1 ? "ЖДЕМ ИГРОКОВ..." : "ЗАПУСТИТЬ ИГРУ";
+        }
+    });
+}
+
+function hostStartGame() {
+    if(myRole !== 'HOST') return;
+    document.getElementById('btn-start').innerText = "ГЕНЕРАЦИЯ...";
+    let data = generateSmartLevel(currentLevel);
+    channel.publish('start', { level: currentLevel, data: data });
+}
+
+function onGameStart(msg) {
+    currentLevel = msg.data.level;
+    levelData = msg.data.data;
+    isPlaying = true;
+    particles = [];
+    isChatting = false;
+
+    document.getElementById('ui-layer').classList.add('hidden');
+    document.getElementById('hud').classList.remove('hidden');
+    document.getElementById('chat-wrapper').classList.remove('hidden');
+    document.getElementById('hud-level').innerText = `LVL ${currentLevel}`;
+    document.getElementById('hud-status').innerText = "ВПЕРЕД!";
+    document.getElementById('hud-status').style.color = "#fff";
+    document.getElementById('chat-history').innerHTML = ''; 
+
+    let startX = 50;
+    // Безопасный спавн
+    let startY = levelData.staticPlats[0] ? levelData.staticPlats[0].y - 80 : canvas.height - 150;
+    
+    Object.values(players).forEach(p => {
+        p.x = startX; p.y = startY; 
+        p.vx = 0; p.vy = 0; p.jumps = 0;
+        p.finished = false;
+        p.tx = startX; p.ty = startY;
+    });
+}
+
+// --- ГЕНЕРАТОР ---
+function generateSmartLevel(diff) {
+    let baseH = 700; // Виртуальная высота
+    
+    let statics = [];
+    let movers = [];
+    let trams = [];
+    let spikes = [];
+    let icePlats = [];
+    let ghostPlats = [];
+    
+    // Старт
+    let startY = baseH - 100;
+    statics.push({x: 0, y: startY, w: 300, h: 40}); 
+
+    let cx = 250; 
+    let cy = startY;
+    let len = 15 + diff * 2; 
+    
+    for(let i=0; i<len; i++) {
+        let dist = 120 + Math.random() * 80; 
+        cx += dist;
+        let yChange = (Math.random() * 200) - 80; 
+        
+        const padding = 150;
+        let potentialY = cy + yChange;
+        if(potentialY < padding) potentialY = padding + 50;
+        if(potentialY > baseH - 100) potentialY = baseH - 150;
+        cy = potentialY;
+
+        let w = 80 + Math.random() * 60;
+        let rand = Math.random();
+
+        if(diff > 1 && rand > 0.8 && i > 2) {
+            let axis = Math.random() > 0.5 ? 'x' : 'y';
+            movers.push({
+                x: cx, y: cy, w: w, h: 25,
+                axis: axis, range: 50 + Math.random() * 50,
+                speed: 0.002 + (Math.random() * 0.002),
+                offset: Math.random() * 6, baseX: cx, baseY: cy
+            });
+        }
+        else if (rand > 0.65 && rand <= 0.8 && i > 3) {
+            ghostPlats.push({x: cx, y: cy, w: w, h: 25});
+        }
+        else if (rand > 0.5 && rand <= 0.65 && i > 1) {
+            icePlats.push({x: cx, y: cy, w: w, h: 30});
+        }
+        else {
+            statics.push({x: cx, y: cy, w: w, h: 30});
+
+            if (Math.random() < 0.25 && i > 1) {
+                trams.push({ x: cx + w/2 - 20, y: cy - 10, w: 40, h: 10 });
+                cy -= 220; 
+            }
+            else if (Math.random() < 0.25 && i > 2) {
+                spikes.push({ x: cx + 10, y: cy - 15, w: 30, h: 15 });
+            }
+        }
+    }
+
+    let fx = cx + 200;
+    statics.push({x: fx, y: cy, w: 200, h: 40});
+
+    return { 
+        staticPlats: statics, 
+        movingPlats: movers, 
+        trams: trams,
+        spikes: spikes,
+        icePlats: icePlats,
+        ghostPlats: ghostPlats,
+        goal: {x: fx + 60, y: cy - 80, w: 50, h: 80} 
+    };
+}
+
+// --- ЭФФЕКТЫ ---
+function spawnEffect(x, y, color, count=5) {
+    for(let i=0; i<count; i++) {
+        particles.push({
+            x: x, y: y,
+            vx: (Math.random()-0.5)*5, vy: (Math.random()-0.5)*5,
+            life: 1.0, color: color
+        });
+    }
+}
+
+function die(player) {
+    spawnEffect(player.x, player.y, '#ff0000', 20);
+    player.x = levelData.staticPlats[0].x + 50;
+    player.y = levelData.staticPlats[0].y - 80;
+    player.vx = 0; player.vy = 0;
+}
+
+// --- ФИЗИКА ---
+function updatePhysics() {
+    let me = players[myId];
+    if(!me || me.finished) return;
+
+    if(keys.KeyD) me.vx += PHYS.speed;
+    if(keys.KeyA) me.vx -= PHYS.speed;
+    
+    let currentFriction = PHYS.friction;
+    
+    me.vy += PHYS.gravity;
+
+    if(me.vx > PHYS.maxSpeed) me.vx = PHYS.maxSpeed;
+    if(me.vx < -PHYS.maxSpeed) me.vx = -PHYS.maxSpeed;
+    if(me.vy > 20) me.vy = 20;
+
+    let grounded = false;
+    let platVelX = 0;
+
+    me.y += me.vy;
+
+    // --- FIX: БАТУТЫ ТЕПЕРЬ ПРИОРИТЕТ №1 ---
+    let hitTrampoline = false;
+    levelData.trams.forEach(t => {
+        // Увеличили зону обнаружения (чуть выше и шире), чтобы ловить на лету
+        let tHitbox = {x: t.x - 5, y: t.y - 15, w: t.w + 10, h: t.h + 15};
+        
+        if(intersect(me, tHitbox)) {
+            // Срабатывает даже если мы просто стоим на нем (vy >= 0)
+            if(me.vy >= 0) {
+                me.vy = -PHYS.trampolineForce; 
+                me.jumps = 0; 
+                grounded = false;
+                hitTrampoline = true; // Блокируем прилипание к полу
+                spawnEffect(me.x + 15, me.y + 45, '#39ff14', 10);
+            }
+        }
+    });
+
+    function checkPlat(plat, isIce=false) {
+        if(intersect(me, plat)) {
+            if(me.vy > 0 && me.y + me.h < plat.y + me.vy + 20) {
+                me.y = plat.y - me.h; me.vy = 0; grounded = true;
+                if(isIce) currentFriction = PHYS.iceFriction; 
+            } else if (me.vy < 0) {
+                me.y = plat.y + plat.h; me.vy = 0;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    // Проверяем обычные платформы ТОЛЬКО если не сработал батут
+    if(!hitTrampoline) {
+        levelData.staticPlats.forEach(p => checkPlat(p));
+        levelData.icePlats.forEach(p => checkPlat(p, true));
+
+        let ghostTime = Date.now() % 4000;
+        if(ghostTime < 2000) {
+            levelData.ghostPlats.forEach(p => checkPlat(p));
+        }
+
+        let time = Date.now();
+        levelData.movingPlats.forEach(p => {
+            let shift = Math.sin(time * p.speed + p.offset) * p.range;
+            let px = p.axis === 'x' ? p.baseX + shift : p.baseX;
+            let py = p.axis === 'y' ? p.baseY + shift : p.baseY;
+            let pRect = {x: px, y: py, w: p.w, h: p.h};
+            
+            if(intersect(me, pRect)) {
+                if(me.vy > 0 && me.y + me.h < py + me.vy + 20) {
+                    me.y = py - me.h; me.vy = 0; grounded = true;
+                    if(p.axis === 'x') {
+                        let nextShift = Math.sin((time+16) * p.speed + p.offset) * p.range;
+                        platVelX = nextShift - shift;
+                    }
+                }
+            }
+        });
+    }
+
+    levelData.spikes.forEach(s => {
+        let sHitbox = {x: s.x + 5, y: s.y + 5, w: s.w - 10, h: s.h - 5};
+        if(intersect(me, sHitbox)) die(me);
+    });
+
+    Object.values(players).forEach(o => {
+        if(o.id === me.id) return;
+        let ox = o.isLocal ? o.x : o.tx;
+        let oy = o.isLocal ? o.y : o.ty;
+        if(intersect(me, {x:ox, y:oy, w:o.w, h:o.h})) {
+            if(me.vy > 0 && me.y + me.h < oy + 25) {
+                me.vy = -PHYS.bounce; 
+                me.jumps = 1; 
+                grounded = false;
+                spawnEffect(me.x, me.y + 40, '#fff');
+            }
+        }
+    });
+
+    if(grounded) me.jumps = 0;
+
+    if((keys.KeyW || keys.Space) && !me.jumpLocked) {
+        if(grounded) {
+            me.vy = -PHYS.jump;
+            me.jumps = 1;
+            me.jumpLocked = true;
+            spawnEffect(me.x, me.y, me.color);
+        } else if (me.jumps < 2) {
+            me.vy = -PHYS.doubleJump;
+            me.jumps = 2;
+            me.jumpLocked = true;
+            spawnEffect(me.x, me.y, '#fff'); 
+        }
+    }
+    
+    if(!keys.KeyW && !keys.Space) me.jumpLocked = false;
+
+    me.vx *= currentFriction;
+    me.x += me.vx + platVelX;
+
+    // Горизонтальные коллизии (стены)
+    [...levelData.staticPlats, ...levelData.icePlats].forEach(p => {
+        if(intersect(me, p)) {
+            if(me.x < p.x) me.x = p.x - me.w;
+            else me.x = p.x + p.w;
+            me.vx = 0;
+        }
+    });
+    
+    let ghostTime = Date.now() % 4000;
+    if(ghostTime < 2000) {
+        levelData.ghostPlats.forEach(p => {
+            if(intersect(me, p)) {
+                if(me.x < p.x) me.x = p.x - me.w;
+                else me.x = p.x + p.w;
+                me.vx = 0;
+            }
+        });
+    }
+
+    if(me.y > canvas.height + 500 && me.y > 1000) die(me);
+    
+    if(intersect(me, levelData.goal)) {
+        me.finished = true;
+        checkFinish();
+    }
+}
+
+function intersect(r1, r2) {
+    return (r1.x < r2.x + r2.w && r1.x + r1.w > r2.x &&
+            r1.y < r2.y + r2.h && r1.y + r1.h > r2.y);
+}
+
+// --- NETWORK SYNC ---
+let lastSent = 0;
+function networkSync() {
+    let now = Date.now();
+    if(now - lastSent > 60 && isPlaying && players[myId]) {
+        let me = players[myId];
+        channel.publish('pos', { id: myId, x: Math.round(me.x), y: Math.round(me.y), f: me.finished });
+        lastSent = now;
+    }
+}
+
+function onPosUpdate(msg) {
+    if(msg.data.id === myId) return;
+    let p = players[msg.data.id];
+    if(p) {
+        p.tx = msg.data.x; p.ty = msg.data.y; p.finished = msg.data.f;
+        if(p.finished) checkFinish();
+    }
+}
+
+let transLock = false;
+function checkFinish() {
+    let all = Object.values(players);
+    let done = all.filter(p => p.finished).length;
+    let stat = document.getElementById('hud-status');
+    
+    if(done === all.length) {
+        stat.innerText = "УРОВЕНЬ ПРОЙДЕН!";
+        stat.style.color = "#39ff14";
+        if(myRole === 'HOST' && !transLock) {
+            transLock = true;
+            setTimeout(() => { 
+                currentLevel++; 
+                hostStartGame(); 
+                transLock = false; 
+            }, 2000);
+        }
+    } else {
+        stat.innerText = `ФИНИШ: ${done} / ${all.length}`;
+    }
+}
+
+// --- RENDER (ПОЛНОСТЬЮ ИСПРАВЛЕННАЯ КАМЕРА) ---
+function draw() {
+    requestAnimationFrame(draw);
+    if(canvas.width !== window.innerWidth) {
+        canvas.width = window.innerWidth; canvas.height = window.innerHeight;
+    }
+    
+    ctx.fillStyle = '#050505'; ctx.fillRect(0,0,canvas.width, canvas.height);
+    if(!isPlaying) return; 
+
+    let me = players[myId];
+    if(!me) return;
+
+    // --- УМНАЯ КАМЕРА (FIX ДЛЯ ТЕЛЕФОНА) ---
+    // Теперь камера учитывает зум.
+    
+    ctx.save();
+    
+    // Определяем зум: на мобилке 0.6 (отдалено), на ПК 1.0 (обычно)
+    let zoom = isMobile ? 0.6 : 1.0; 
+
+    // Сдвигаем в центр экрана
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    // Применяем зум
+    ctx.scale(zoom, zoom);
+    // Сдвигаем мир так, чтобы игрок оказался в центре (с учетом зума)
+    ctx.translate(-(me.x + me.w / 2), -(me.y + me.h / 2));
+
+
+    // Стандартные платформы
+    ctx.shadowBlur = 10; ctx.shadowColor = '#00f3ff';
+    ctx.fillStyle = '#111'; ctx.strokeStyle = '#00f3ff'; ctx.lineWidth = 2;
+    levelData.staticPlats.forEach(p => {
+        ctx.fillRect(p.x, p.y, p.w, p.h); ctx.strokeRect(p.x, p.y, p.w, p.h);
+    });
+
+    // ЛЕДЯНЫЕ
+    ctx.shadowColor = '#fff'; ctx.strokeStyle = '#fff';
+    ctx.fillStyle = '#e0ffff';
+    levelData.icePlats.forEach(p => {
+        ctx.fillRect(p.x, p.y, p.w, p.h);
+        ctx.fillStyle = 'rgba(255,255,255,0.5)';
+        ctx.fillRect(p.x, p.y, p.w, 5);
+        ctx.fillStyle = '#e0ffff';
+    });
+
+    // GHOST
+    let ghostTime = Date.now() % 4000;
+    if(ghostTime < 2000) { 
+        if(ghostTime > 1500 && Math.floor(Date.now()/100)%2===0) {
+            ctx.globalAlpha = 0.3;
+        } else {
+            ctx.globalAlpha = 0.8;
+        }
+        ctx.shadowColor = '#aa00ff'; ctx.strokeStyle = '#aa00ff'; ctx.fillStyle = '#220033';
+        levelData.ghostPlats.forEach(p => {
+            ctx.fillRect(p.x, p.y, p.w, p.h); ctx.strokeRect(p.x, p.y, p.w, p.h);
+        });
+        ctx.globalAlpha = 1.0;
+    } else {
+        ctx.globalAlpha = 0.1;
+        ctx.strokeStyle = '#555';
+        levelData.ghostPlats.forEach(p => { ctx.strokeRect(p.x, p.y, p.w, p.h); });
+        ctx.globalAlpha = 1.0;
+    }
+
+    // Подвижные
+    let time = Date.now();
+    ctx.shadowColor = '#ff0055'; ctx.strokeStyle = '#ff0055';
+    levelData.movingPlats.forEach(p => {
+        let s = Math.sin(time*p.speed+p.offset)*p.range;
+        let px = p.axis==='x' ? p.baseX+s : p.baseX;
+        let py = p.axis==='y' ? p.baseY+s : p.baseY;
+        ctx.fillStyle = '#1a000a';
+        ctx.fillRect(px,py,p.w,p.h); ctx.strokeRect(px,py,p.w,p.h);
+    });
+
+    // БАТУТЫ
+    ctx.shadowColor = '#39ff14'; ctx.shadowBlur = 20;
+    ctx.fillStyle = '#39ff14'; 
+    levelData.trams.forEach(t => {
+        ctx.beginPath(); ctx.rect(t.x, t.y, t.w, t.h); ctx.fill();
+    });
+
+    // ШИПЫ
+    ctx.shadowColor = '#ff0000'; ctx.shadowBlur = 10;
+    ctx.fillStyle = '#ff0000';
+    levelData.spikes.forEach(s => {
+        ctx.beginPath();
+        ctx.moveTo(s.x, s.y + s.h);
+        ctx.lineTo(s.x + s.w/2, s.y);
+        ctx.lineTo(s.x + s.w, s.y + s.h);
+        ctx.closePath();
+        ctx.fill();
+    });
+
+    // Частицы
+    for(let i=particles.length-1; i>=0; i--) {
+        let p = particles[i];
+        p.life -= 0.05;
+        p.x += p.vx; p.y += p.vy;
+        if(p.life <= 0) { particles.splice(i,1); continue; }
+        ctx.globalAlpha = p.life; ctx.fillStyle = p.color;
+        ctx.shadowColor = p.color;
+        ctx.beginPath(); ctx.arc(p.x, p.y, 3, 0, Math.PI*2); ctx.fill();
+    }
+    ctx.globalAlpha = 1.0;
+
+    // Финиш
+    ctx.shadowColor = '#39ff14'; ctx.fillStyle = 'rgba(57,255,20,0.2)';
+    ctx.fillRect(levelData.goal.x, levelData.goal.y, levelData.goal.w, levelData.goal.h);
+    ctx.strokeStyle = '#39ff14'; ctx.strokeRect(levelData.goal.x, levelData.goal.y, levelData.goal.w, levelData.goal.h);
+
+    // Игроки
+    Object.values(players).forEach(p => {
+        if(!p.isLocal) {
+            p.x += (p.tx - p.x)*0.2; p.y += (p.ty - p.y)*0.2;
+        }
+        ctx.shadowColor = p.color; ctx.shadowBlur = 15; ctx.fillStyle = p.color;
+        ctx.fillRect(p.x, p.y, p.w, p.h);
+        
+        ctx.fillStyle = '#000';
+        let dir = p.vx >= 0 ? 1 : -1;
+        ctx.fillRect(p.x + (dir>0?18:4), p.y+10, 8, 8);
+        
+        if(!p.isLocal && !p.finished) {
+            ctx.fillStyle = '#fff'; ctx.font = "12px Arial"; ctx.fillText("Игрок", p.x, p.y - 10);
+        }
+        if(p.finished) { ctx.fillStyle="#fff"; ctx.fillText("WIN", p.x+5, p.y-10); }
+    });
+
+    ctx.restore();
+    updatePhysics();
+    networkSync();
+}
+draw();
+</script>
+</body>
+</html>
